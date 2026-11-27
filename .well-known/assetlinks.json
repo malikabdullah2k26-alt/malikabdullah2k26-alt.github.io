@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "app.web.abdxtune.twa",
+    "sha256_cert_fingerprints": ["73:4D:CA:EA:A9:AC:F2:B0:29:1D:BB:31:44:E2:19:EC:F3:30:30:E9:68:43:E0:5D:C5:0C:1D:91:67:D0:8B:FB"]
+  }
+}]
