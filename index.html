@@ -1425,7 +1425,7 @@ html.abdx-app #abdx-splash{display:flex}
       }
       if (offline.ids.has(id) && state.activeView === 'offline') {
         // Offline list: an explicit red Delete button (same size/slot as the normal offline button)
-        return `<button data-offline-id="${id}" onclick="removeOffline('${id}')" title="Delete this offline copy" aria-label="Delete offline copy" class="${base} bg-red-500/15 border-red-500/45 text-red-300 hover:bg-red-500/25"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v5M14 11v5"/></svg><span>Delete</span></button>`;
+        return `<button data-offline-id="${id}" onclick="removeOffline('${id}')" title="Remove this offline copy" aria-label="Remove offline copy" class="${base} bg-red-500/15 border-red-500/45 text-red-300 hover:bg-red-500/25"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v5M14 11v5"/></svg><span>Remove</span></button>`;
       }
       if (offline.ids.has(id)) {
         return `<button data-offline-id="${id}" onclick="openOfflineView()" title="Saved offline. Tap to open Offline songs" aria-label="Open offline songs" class="${base} bg-brand-500/15 border-brand-500/40 text-brand-300 hover:bg-brand-500/25">${offIco('done')}<span class="hidden sm:inline">Saved</span></button>`;
@@ -2402,15 +2402,31 @@ html.abdx-app #abdx-splash{display:flex}
         updatePaginationUI();
       }
       try {
-        const queries = PUNJABI_QUERIES.slice(state.pagination.offset, state.pagination.offset + state.pagination.limit);
-        const lists = await Promise.all(queries.map(q => fetchAudiusPunjabi(q, 20).catch(() => [])));
-        const mixed = [];
-        for (let i = 0; i < 20; i++) lists.forEach(l => { if (l[i]) mixed.push(l[i]); });
+        // First load: ask every Punjabi query so the home list gets 50-60 songs (later pages keep the old step).
+        const firstLoad = !append;
+        const queries = firstLoad ? PUNJABI_QUERIES.slice() : PUNJABI_QUERIES.slice(state.pagination.offset, state.pagination.offset + state.pagination.limit);
+        const lists = new Array(queries.length).fill(null).map(() => []);
+        await runLimited(queries.map((q, qi) => async () => { lists[qi] = await fetchAudiusPunjabi(q, firstLoad ? 30 : 20).catch(() => []); }), 6);
+        let mixed = [];
+        for (let i = 0; i < 30; i++) lists.forEach(l => { if (l[i]) mixed.push(l[i]); });
+        if (firstLoad) {
+          mixed = mergeUniqueTracks([], mixed);
+          // Not enough full songs? Top up with Punjabi singers' tracks (30s previews) so the list still reaches 50.
+          if (mixed.length < 50) {
+            try {
+              const extra = await Promise.all(PUNJABI_SEEDS.map(a => fetchItunesSongs(a, 6).catch(() => [])));
+              const more = [];
+              for (let i = 0; i < 6; i++) extra.forEach(l => { if (l[i]) more.push(l[i]); });
+              mixed = mergeUniqueTracks(mixed, more);
+            } catch (e) { /* keep what we have */ }
+          }
+          mixed = mixed.slice(0, 60);
+        }
         if (!mixed.length && !append) {
           // No full-length Punjabi tracks found: use Punjabi previews instead of non-Punjabi songs.
           { const d = await fetchFromAudiusWithFallback(`/v1/tracks/trending?app_name=${encodeURIComponent(state.appName)}&limit=30`); mixed.push(...(d.data || []).filter(r => r && r.id && (r.duration || 0) >= 90).map(normalizeAudiusTrack)); }
         }
-        state.pagination.offset += queries.length;
+        state.pagination.offset = firstLoad ? PUNJABI_QUERIES.length : state.pagination.offset + queries.length;
         state.pagination.hasMore = state.pagination.offset < PUNJABI_QUERIES.length;
         state.tracks = append ? mergeUniqueTracks(state.tracks, mixed) : mergeUniqueTracks([], mixed);
         document.getElementById('catalog-heading').textContent = `Trending Punjabi (${state.tracks.length})`;
@@ -2707,6 +2723,14 @@ html.abdx-app #abdx-splash{display:flex}
             >
               <svg class="w-4 h-4" viewBox="0 0 24 24" fill="${isSaved ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
             </button>
+            ${targetElementId === 'active-playlist-tracks' ? `<button
+              onclick="removeFromPlaylist('${track.id}')"
+              title="Remove from Playlist"
+              aria-label="Remove from playlist"
+              class="w-11 h-11 shrink-0 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/45 text-red-300 flex items-center justify-center transition-colors"
+            >
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v5M14 11v5"/></svg>
+            </button>` : ''}
             ${offlineBtnHtml(track.id)}
           </div>
         `;
@@ -3363,6 +3387,19 @@ html.abdx-app #abdx-splash{display:flex}
       state.playlistQueue = pl.tracks;
       state._shuffleNextId = null;
       loadTrackIntoUI(pl.tracks[0], true);
+    }
+
+    // Remove one song from the opened playlist (the song itself is not deleted anywhere else).
+    function removeFromPlaylist(trackId) {
+      const pl = state.playlists.find(p => p.id === state.activePlaylistId);
+      if (!pl) return;
+      pl.tracks = pl.tracks.filter(t => String(t.id) !== String(trackId));
+      savePlaylists();
+      renderPlaylistsView();                                        // refresh song counts / covers above
+      document.getElementById('active-playlist-tracks-container').classList.remove('hidden');   // keep the playlist open
+      const pa = document.getElementById('playlist-play-all-btn'); if (pa) pa.classList.toggle('hidden', !pl.tracks.length);
+      renderTracksGrid(pl.tracks, 'active-playlist-tracks');
+      showToast('Removed from playlist', 'info');
     }
 
     function closePlaylistDetail() {
