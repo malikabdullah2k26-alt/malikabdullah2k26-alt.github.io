@@ -2766,6 +2766,16 @@ input.eq-range::-moz-range-thumb{height:14px;width:14px;border-radius:50%;backgr
     }
 
     // Lock-screen / notification / Control Center controls (keeps music alive with screen off).
+    // Lock-screen picture: the song's own cover when it has one, otherwise the Abdxtune logo.
+    function artList(art) {
+      let logo = '';
+      try { logo = new URL('icons/icon-512.png', location.href).href; } catch (e) {}
+      const real = /^https?:/.test(art || '') && (typeof isRealArt !== 'function' || isRealArt(art));
+      const out = [];
+      if (real) out.push({ src: art, sizes: '512x512' });
+      if (logo) out.push({ src: logo, sizes: '512x512', type: 'image/png' });
+      return out;
+    }
     function updateMediaSession(track) {
       if (!('mediaSession' in navigator) || !track) return;
       bindMediaSessionHandlers();
@@ -2773,7 +2783,7 @@ input.eq-range::-moz-range-thumb{height:14px;width:14px;border-radius:50%;backgr
         const art = offline.art[track.id] || track.artwork;
         navigator.mediaSession.metadata = new MediaMetadata({
           title: track.title, artist: track.artist, album: 'Abdxtune',
-          artwork: /^https?:/.test(art) ? [{ src: art, sizes: '512x512' }] : []
+          artwork: artList(art)
         });
       } catch (e) {}
     }
