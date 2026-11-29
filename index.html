@@ -10,6 +10,12 @@
   <meta name="apple-mobile-web-app-title" content="Abdxtune" />
   <meta name="format-detection" content="telephone=no" />
   <meta name="theme-color" content="#08080a" />
+  <script>
+  /* Installed-app detection: the opening "Resource Loading" screen is for the app only, not the website */
+  (function(){try{var m=function(q){return window.matchMedia&&window.matchMedia(q).matches};
+    var app=m('(display-mode: standalone)')||m('(display-mode: fullscreen)')||m('(display-mode: minimal-ui)')||window.navigator.standalone===true||(document.referrer||'').indexOf('android-app://')===0;
+    if(app)document.documentElement.classList.add('abdx-app');}catch(e){}})();
+  </script>
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" href="apple-touch-icon.png" />
   <title>Abdxtune | Music Streaming</title>
@@ -709,9 +715,10 @@ input.eq-range::-moz-range-thumb{height:14px;width:14px;border-radius:50%;backgr
 </style>
 <style id="abdx-splash-css">
 /* Opening screen: logo + "Resource Loading" progress bar. Fixed on top, so it never moves or overlaps the page below. */
-#abdx-splash{position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;
+#abdx-splash{position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483000;display:none;flex-direction:column;align-items:center;justify-content:center;gap:22px;
   padding:env(safe-area-inset-top,0px) 24px env(safe-area-inset-bottom,0px);box-sizing:border-box;background:radial-gradient(circle at 50% 38%,#2a0d0d 0%,#08080a 62%);
   opacity:1;transition:opacity .45s ease,visibility .45s ease;animation:abdxSplashFailsafe 0s linear 12s forwards}
+html.abdx-app #abdx-splash{display:flex}
 #abdx-splash.abdx-hide{opacity:0;visibility:hidden;pointer-events:none}
 @keyframes abdxSplashFailsafe{to{opacity:0;visibility:hidden;pointer-events:none}}
 #abdx-splash .abdx-ring{position:relative;width:132px;height:132px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
@@ -742,6 +749,7 @@ input.eq-range::-moz-range-thumb{height:14px;width:14px;border-radius:50%;backgr
 (function () {
   var box = document.getElementById('abdx-splash'), fill = document.getElementById('abdx-fill'), pct = document.getElementById('abdx-pct');
   if (!box) return;
+  if (!document.documentElement.classList.contains('abdx-app')) { if (box.parentNode) box.parentNode.removeChild(box); return; }
   // Natural-feeling loading: quick start, small pauses, a slow crawl near the end (time in ms -> percent)
   var KEYS = [[0,0],[300,5],[800,16],[1150,20],[1700,38],[2100,43],[2600,63],[3000,68],[3700,84],[4600,91],[7000,95]];
   var MIN_SHOW = 3300;                 // shortest time the screen stays up, so the progress feels real
