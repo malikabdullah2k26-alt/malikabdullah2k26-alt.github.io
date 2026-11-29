@@ -944,13 +944,6 @@ html.abdx-app #abdx-splash{display:flex}
             + New Playlist
           </button>
         </div>
-        <!-- Backup / Restore (Offline tab only) -->
-        <div id="abdx-backup-row" class="hidden flex flex-wrap items-center gap-2">
-          <button type="button" onclick="abdxBackup()" class="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold transition-colors">Backup</button>
-          <button type="button" onclick="document.getElementById('abdx-restore-file').click()" class="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold transition-colors">Restore</button>
-          <input type="file" id="abdx-restore-file" accept=".json,application/json" class="hidden" onchange="abdxRestore(this)">
-          <span class="text-[11px] text-slate-400">Favorites, playlists &amp; offline song list</span>
-        </div>
       </div>
 
       <!-- Playlists Overview Container (Visible only in Playlists tab) -->
@@ -2739,8 +2732,7 @@ html.abdx-app #abdx-splash{display:flex}
         state.savedTracks.find(t => t.id === id) ||
         state.recentlyPlayed.find(t => t.id === id) ||
         state.playlists.flatMap(p => p.tracks).find(t => t.id === id) ||
-        offline.meta[id] ||
-        (window.abdxPending && window.abdxPending[id])
+        offline.meta[id]
       );
     }
 
@@ -3403,7 +3395,6 @@ html.abdx-app #abdx-splash{display:flex}
       });
 
       document.getElementById('create-playlist-top-btn').classList.toggle('hidden', view !== 'playlists');
-      { const br = document.getElementById('abdx-backup-row'); if (br) br.classList.toggle('hidden', view !== 'offline'); }
       document.getElementById('playlists-view').classList.toggle('hidden', view !== 'playlists');
       document.getElementById('tracks-grid').classList.toggle('hidden', view === 'playlists');
       document.getElementById('load-more-container').classList.toggle('hidden', view !== 'discover' || state.tracks.length === 0);
@@ -3839,64 +3830,6 @@ function _renderChunked(grid, list, build) {
     }
   });
 })();
-</script>
-<script>
-/* Backup / Restore: small JSON file with favorites, playlists and the list of offline songs (no audio) */
-window.abdxPending = {};
-function abdxBackup() {
-  try {
-    var data = {
-      app: 'abdxtune', v: 1, date: new Date().toISOString(),
-      saved: state.savedTracks,
-      playlists: state.playlists,
-      offline: offlineTracks()
-    };
-    var blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-    var a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'abdxtune-backup-' + new Date().toISOString().slice(0, 10) + '.json';
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
-    showToast('Backup saved to your Downloads', 'success');
-  } catch (e) { showToast('Backup failed', 'info'); }
-}
-async function abdxRestore(input) {
-  var f = input.files && input.files[0];
-  input.value = '';
-  if (!f) return;
-  var d;
-  try { d = JSON.parse(await f.text()); } catch (e) { d = null; }
-  if (!d || d.app !== 'abdxtune') { showToast('This is not an Abdxtune backup file', 'info'); return; }
-  // Favorites + playlists: merged, nothing existing is removed
-  (d.saved || []).forEach(function (t) {
-    if (t && t.id && !state.savedTracks.some(function (x) { return x.id === t.id; })) state.savedTracks.push(t);
-  });
-  (d.playlists || []).forEach(function (pl) {
-    if (!pl || !pl.id) return;
-    var ex = state.playlists.find(function (x) { return x.id === pl.id; });
-    if (!ex) { state.playlists.push(pl); return; }
-    (pl.tracks || []).forEach(function (t) {
-      if (t && t.id && !ex.tracks.some(function (x) { return x.id === t.id; })) ex.tracks.push(t);
-    });
-  });
-  try { localStorage.setItem('novatune_saved', JSON.stringify(state.savedTracks)); } catch (e) {}
-  savePlaylists();
-  updateBadges();
-  switchView(state.activeView);
-  // Offline songs: downloaded again one by one (needs internet)
-  var list = (d.offline || []).filter(function (t) { return t && t.id && !offline.ids.has(t.id); });
-  if (!list.length) { showToast('Restored favorites and playlists', 'success'); return; }
-  if (!navigator.onLine) { showToast('Favorites & playlists restored. Connect to internet to re-download songs.', 'info'); return; }
-  showToast('Restored. Re-downloading ' + list.length + ' songs...', 'info');
-  var ok = 0;
-  for (var i = 0; i < list.length; i++) {
-    window.abdxPending[list[i].id] = list[i];
-    await saveOffline(list[i].id);
-    if (offline.ids.has(list[i].id)) ok++;
-    delete window.abdxPending[list[i].id];
-  }
-  showToast('Re-downloaded ' + ok + ' of ' + list.length + ' songs', ok === list.length ? 'success' : 'info');
-}
 </script>
 </body>
 </html>
