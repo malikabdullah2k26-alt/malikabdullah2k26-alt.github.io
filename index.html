@@ -701,6 +701,12 @@ input.eq-range::-moz-range-thumb{height:14px;width:14px;border-radius:50%;backgr
 @keyframes instBounce{0%,100%{transform:translateY(-1px)}50%{transform:translateY(2px)}}
 @media (prefers-reduced-motion:reduce){#install-app-btn,#install-app-btn::after,#install-app-btn svg{animation:none}}
 </style>
+<style>
+/* New Playlist / Add to Playlist box: keep the name field and the Create button on one neat row */
+#playlist-modal .flex.gap-2{align-items:center}
+#new-playlist-input{min-width:0;width:100%;height:44px;box-sizing:border-box}
+#new-playlist-input + button{flex:0 0 auto;white-space:nowrap;word-break:normal;overflow-wrap:normal;height:44px;padding-left:18px;padding-right:18px;font-size:14px}
+</style>
 </head>
 <body class="min-h-screen flex flex-col selection:bg-brand-500/30 selection:text-brand-200 pb-28">
   <div id="bg-art" aria-hidden="true"><div class="bg-layer"></div><div class="bg-layer"></div></div>
@@ -2588,6 +2594,7 @@ input.eq-range::-moz-range-thumb{height:14px;width:14px;border-radius:50%;backgr
           <div class="min-w-0 flex-1">
             <h3 class="text-base sm:text-lg font-semibold text-white truncate" title="${escapeHtml(track.title)}">${escapeHtml(track.title)}</h3>
             <p class="text-sm text-brand-300/90 truncate mt-0.5">${escapeHtml(track.artist)} · ${track.preview ? '0:30 preview' : formatTime(track.duration)}</p>
+            ${track.preview ? `<a href="https://www.youtube.com/results?search_query=${encodeURIComponent(track.title + ' ' + track.artist)}" target="_blank" rel="noopener noreferrer" class="inline-block mt-1 text-xs font-bold text-brand-300 hover:text-brand-200 underline underline-offset-2">Full song on YouTube &rarr;</a>` : ''}
           </div>
           </div>
           <div class="track-actions flex items-center gap-2 w-full">
@@ -2986,8 +2993,33 @@ input.eq-range::-moz-range-thumb{height:14px;width:14px;border-radius:50%;backgr
       updateBadges();
       updateHeroSaveButton();
 
-      if (state.activeView === 'discover') renderTracksGrid(state.tracks);
-      if (state.activeView === 'saved') renderTracksGrid(state.savedTracks);
+      refreshHeartButtons(id);
+    }
+
+    // Changes only the heart of that song in place (the list is not redrawn, so the screen does not flash black).
+    function refreshHeartButtons(id) {
+      const isSaved = state.savedTracks.some(t => t.id === id);
+      const wanted = "toggleSaveTrack('" + id + "')";
+      let needsRedraw = false;
+      document.querySelectorAll('#tracks-grid button[onclick^="toggleSaveTrack("]').forEach(btn => {
+        if (btn.getAttribute('onclick') !== wanted) return;
+        if (state.activeView === 'saved' && !isSaved) {
+          const row = btn.closest('.track-row');
+          if (row) row.remove(); else needsRedraw = true;
+          return;
+        }
+        btn.classList.remove('text-brand-400', 'heart-pop', 'text-slate-300', 'hover:text-white');
+        (isSaved ? ['text-brand-400', 'heart-pop'] : ['text-slate-300', 'hover:text-white']).forEach(c => btn.classList.add(c));
+        btn.title = isSaved ? 'Remove from Saved' : 'Save to Library';
+        btn.setAttribute('aria-label', isSaved ? 'Remove from saved' : 'Save to library');
+        const svg = btn.querySelector('svg');
+        if (svg) svg.setAttribute('fill', isSaved ? 'currentColor' : 'none');
+      });
+      // Saved page became empty: show the normal "nothing here" message
+      if (state.activeView === 'saved') {
+        const g = document.getElementById('tracks-grid');
+        if (needsRedraw || (g && !g.querySelector('.track-row'))) renderTracksGrid(state.savedTracks);
+      }
     }
 
     function toggleSaveCurrent() {
