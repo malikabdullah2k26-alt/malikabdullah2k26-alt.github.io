@@ -2875,7 +2875,7 @@ main,section,.track-row,.artist-card,.glass-panel{min-width:0}
 
     function setLoading(isLoading) {
       document.getElementById('loading-grid').classList.toggle('hidden', !isLoading);
-      document.getElementById('tracks-grid').classList.toggle('hidden', isLoading);
+      document.getElementById('tracks-grid').classList.toggle('hidden', isLoading || state.activeView === 'playlists');
       if (isLoading) {
         document.getElementById('load-more-container').classList.add('hidden');
       }
@@ -2890,6 +2890,8 @@ main,section,.track-row,.artist-card,.glass-panel{min-width:0}
         if (tracksList === state.tracks) state.tracks = ok;
         tracksList = ok;
       }
+      if (targetElementId === 'tracks-grid' && state.activeView === 'playlists') return;   // playlists view shows only the playlist's own songs
+      if (targetElementId === 'tracks-grid' && state.activeView === 'saved') tracksList = state.savedTracks;
       if (targetElementId === 'tracks-grid' && state.activeView === 'offline') tracksList = offlineTracks();
       if (targetElementId === 'active-playlist-tracks') state.playlistQueue = tracksList || [];
       const grid = document.getElementById(targetElementId);
