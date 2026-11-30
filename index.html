@@ -2,6 +2,7 @@
 <html lang="en" class="dark">
 <head>
   <meta charset="UTF-8" />
+  <style id="abdx-first-paint">html,body{background-color:#08080a}html{color-scheme:dark}</style>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -14,7 +15,7 @@
   /* Installed-app detection: the opening "Resource Loading" screen is for the app only, not the website */
   (function(){try{var m=function(q){return window.matchMedia&&window.matchMedia(q).matches};
     var app=m('(display-mode: standalone)')||m('(display-mode: fullscreen)')||m('(display-mode: minimal-ui)')||window.navigator.standalone===true||(document.referrer||'').indexOf('android-app://')===0;
-    if(app)document.documentElement.classList.add('abdx-app');}catch(e){}})();
+    if(app){document.documentElement.classList.add('abdx-app');setTimeout(function(){document.documentElement.classList.add('abdx-ready')},13000);}}catch(e){}})();
   </script>
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" href="apple-touch-icon.png" />
@@ -727,6 +728,8 @@ input.eq-range::-moz-range-thumb{height:14px;width:14px;border-radius:50%;backgr
   padding:env(safe-area-inset-top,0px) 24px env(safe-area-inset-bottom,0px);box-sizing:border-box;background:radial-gradient(circle at 50% 38%,#2a0d0d 0%,#08080a 62%);
   opacity:1;transition:opacity .45s ease,visibility .45s ease;animation:abdxSplashFailsafe 0s linear 12s forwards}
 html.abdx-app #abdx-splash{display:flex}
+/* App only: the page waits invisibly (layout unchanged) until the loading screen starts to fade, so nothing flashes before it. */
+html.abdx-app:not(.abdx-ready) body>*:not(#abdx-splash){visibility:hidden}
 #abdx-splash.abdx-hide{opacity:0;visibility:hidden;pointer-events:none}
 @keyframes abdxSplashFailsafe{to{opacity:0;visibility:hidden;pointer-events:none}}
 #abdx-splash .abdx-ring{position:relative;width:132px;height:132px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
@@ -871,6 +874,7 @@ main,section,.track-row,.artist-card,.glass-panel{min-width:0}
   }
   function hideNow() {
     if (gone) return; gone = true;
+    document.documentElement.classList.add('abdx-ready');
     box.classList.add('abdx-hide');
     setTimeout(function () { if (box.parentNode) box.parentNode.removeChild(box); }, 650);
   }
