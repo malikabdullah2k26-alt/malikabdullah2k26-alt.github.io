@@ -2155,7 +2155,7 @@ main,section,.track-row,.artist-card,.glass-panel{min-width:0}
         document.getElementById('catalog-heading').textContent =
           !state.tracks.length ? `No songs found for ${artistName}`
           : previewsOnly ? `Previews by ${artistName} (${state.tracks.length})`
-          : addedPreviews ? `Songs by ${artistName} (${state.tracks.length} incl. ${addedPreviews} previews)`
+          : addedPreviews ? `Songs by ${artistName} (${state.tracks.length})`
           : `Songs by ${artistName} (${state.tracks.length})`;
         if (!state.tracks.length) { showArtistNoFullSongs(artistName); setArtistLinks(''); }
         else setArtistLinks(artistName);
@@ -2249,7 +2249,7 @@ main,section,.track-row,.artist-card,.glass-panel{min-width:0}
         tags: raw.tags || '',
         duration: raw.duration || 180,
         artwork: artworkUrl,
-        streamUrl: `${state.audiusHost}/v1/tracks/${raw.id}/stream?app_name=${state.appName}`
+        streamUrl: `${state.audiusHost}/v1/tracks/${raw.id}/stream?app_name=${state.appName}${AUDIUS_API_KEY ? '&api_key=' + encodeURIComponent(AUDIUS_API_KEY) : ''}`
       };
     }
 
@@ -2301,12 +2301,17 @@ main,section,.track-row,.artist-card,.glass-panel{min-width:0}
       'Sunanda Sharma', 'Nimrat Khaira', 'Cheema Y', 'Gurnam Bhullar', 'Satinder Sartaaj'
     ];
     // ---- Helpers: full songs first, broken-song memory, artist links ----
-    var _badTracks = (function () { try { return new Set(JSON.parse(sessionStorage.getItem('abdx_bad_tracks') || '[]')); } catch (e) { return new Set(); } })();
+    var _badTracks = (function () { try { sessionStorage.removeItem('abdx_bad_tracks'); } catch (e) {} return new Set(); })();
+    var _badCount = {};
     function markTrackBad(track) {
       if (!track || navigator.onLine === false) return;
       try { if (offline.ids.has(track.id)) return; } catch (e) {}
-      _badTracks.add(String(track.id));
-      try { sessionStorage.setItem('abdx_bad_tracks', JSON.stringify([..._badTracks].slice(-300))); } catch (e) {}
+      // One failure can just be a temporary server problem, so a song is hidden only after it fails 3 times within 10 minutes.
+      const id = String(track.id), now = Date.now(), old = _badCount[id];
+      const n = (old && now - old.t < 600000 ? old.n : 0) + 1;
+      _badCount[id] = { n: n, t: now };
+      if (n < 3) return;
+      _badTracks.add(id);
     }
     // Full-length songs first, 30s previews after them (order inside each group is kept).
     function fullFirst(list) {
@@ -3045,6 +3050,11 @@ main,section,.track-row,.artist-card,.glass-panel{min-width:0}
 
       if (autoPlay) {
         state.userPlayed = true;
+        if (track.preview) setTimeout(() => abdxUpgradePreview(track), 400);
+        clearTimeout(state._watchT);
+        state._watchT = setTimeout(() => {
+          if (state.currentTrack === track && !audioEl.paused && audioEl.readyState < 3 && !abdxTf(track)._rescuing) handleTrackFailure(track);
+        }, 12000);
         if (state.audioCtx && state.audioCtx.state === 'suspended') state.audioCtx.resume();
         const p = audioEl.play();
         if (p && p.then) p.then(() => {
@@ -3104,25 +3114,163 @@ main,section,.track-row,.artist-card,.glass-panel{min-width:0}
       loadTrackIntoUI(track, true);
     }
 
-    // A failing song first retries on the other Audius servers; only then is it skipped.
-    function handleTrackFailure(track) {
-      if (!track || state.currentTrack !== track) return;
-      const m = /^https?:\/\/[^/]+/.exec(track.streamUrl || '');
-      if (m && /\/v1\/tracks\//.test(track.streamUrl)) {
-        track._tried = track._tried || [m[0]];
-        const next = AUDIUS_FALLBACK_HOSTS.find(h => !track._tried.includes(h));
-        if (next) {
-          track._tried.push(next);
-          track.streamUrl = track.streamUrl.replace(m[0], next);
-          audioEl.src = track.streamUrl;
-          audioEl.play().then(() => { state.skipCount = 0; setPlayingState(true); addToRecentlyPlayed(track); }).catch(err => {
-            if (err && (err.name === 'AbortError' || err.name === 'NotAllowedError')) return;
-            handleTrackFailure(track);
+    // Previews (30s) come from iTunes. When a full version of the same song exists on Audius, switch to it.
+    // Temporary playback flags live here (not on the song itself) so they are never saved into favorites/playlists.
+    const _abdxFlags = new WeakMap();
+    function abdxTf(track) { let o = _abdxFlags.get(track); if (!o) { o = {}; _abdxFlags.set(track, o); } return o; }
+    const _fullCache = new Map();
+    function abdxNorm(x) { return String(x || '').toLowerCase().replace(/[\(\[].*?[\)\]]/g, ' ').replace(/\b(feat|ft|prod|official|video|audio|lyrics?)\b.*$/g, ' ').replace(/[^a-z0-9\u0600-\u06ff\u0a00-\u0a7f]+/g, ''); }
+    async function abdxFindFull(track) {
+      const key = String(track.id);
+      if (_fullCache.has(key)) return _fullCache.get(key);
+      let found = null;
+      const tN = abdxNorm(track.title), aN = abdxNorm(String(track.artist || '').split(/[,&]/)[0]);
+      if (tN.length >= 2) {
+        try {
+          const q = encodeURIComponent(`${track.title} ${track.artist}`);
+          const json = await fetchFromAudiusWithFallback(`/v1/tracks/search?query=${q}&limit=15&app_name=${encodeURIComponent(state.appName)}`);
+          const list = (json && json.data) || [];
+          const hit = list.find(r => {
+            if (!r || r.is_streamable === false || r.is_stream_gated || (r.duration || 0) < 90) return false;
+            const rt = abdxNorm(r.title), ru = abdxNorm(r.user && r.user.name);
+            const titleOk = rt === tN || (tN.length >= 4 && (rt.includes(tN) || tN.includes(rt)) && rt.length >= 4);
+            const artistOk = aN.length >= 3 && (ru.includes(aN) || aN.includes(ru) && ru.length >= 3 || rt.includes(aN));
+            return titleOk && artistOk;
           });
-          return;
+          if (hit) { const n = normalizeAudiusTrack(hit); found = { streamUrl: n.streamUrl, duration: n.duration }; }
+        } catch (e) { found = null; }
+      }
+      _fullCache.set(key, found);
+      return found;
+    }
+    async function abdxUpgradePreview(track) {
+      if (!track || !track.preview || abdxTf(track)._upTried || navigator.onLine === false) return;
+      abdxTf(track)._upTried = true;
+      const full = await abdxFindFull(track);
+      if (!full || state.currentTrack !== track || abdxTf(track)._rescuing) return;
+      const oldUrl = track.streamUrl, pos = audioEl.currentTime || 0;
+      abdxTf(track)._rescuing = true; // keep the normal error handler quiet while we test the full version
+      track.streamUrl = full.streamUrl;
+      const ok = await abdxTryPlayUrl(full.streamUrl, track, 10000);
+      if (state.currentTrack !== track) { abdxTf(track)._rescuing = false; return; }
+      if (ok) {
+        track.preview = false; track.duration = full.duration || track.duration;
+        try { if (pos > 3) audioEl.currentTime = pos; } catch (e) {}
+        setPlayingState(true);
+        showToast('Playing the full song.', 'info');
+      } else {
+        track.streamUrl = oldUrl;
+        try { audioEl.src = oldUrl; audioEl.currentTime = pos; audioEl.play().catch(() => {}); } catch (e) {}
+      }
+      abdxTf(track)._rescuing = false;
+    }
+
+    // Self-healing playback: if a song fails, try (1) the real node URL from every Audius server,
+    // (2) a preview of the same song from iTunes, and only then skip to the next song.
+    function abdxTryPlayUrl(url, track, ms) {
+      return new Promise(resolve => {
+        if (state.currentTrack !== track) return resolve(false);
+        let done = false;
+        const finish = ok => {
+          if (done) return; done = true;
+          clearTimeout(timer);
+          audioEl.removeEventListener('playing', onOk);
+          audioEl.removeEventListener('error', onBad);
+          resolve(ok);
+        };
+        const onOk = () => finish(true);
+        const onBad = () => finish(false);
+        const timer = setTimeout(() => finish(false), ms || 9000);
+        audioEl.addEventListener('playing', onOk);
+        audioEl.addEventListener('error', onBad);
+        try {
+          if (!state.eqInitialized) audioEl.removeAttribute('crossorigin');
+          audioEl.src = url;
+          const p = audioEl.play();
+          if (p && p.catch) p.catch(err => { if (err && err.name === 'NotAllowedError') finish(true); else if (!err || err.name !== 'AbortError') finish(false); });
+        } catch (e) { finish(false); }
+      });
+    }
+
+    async function abdxRescueTrack(track) {
+      const why = []; abdxTf(track)._why = why;
+      const idMatch = /\/v1\/tracks\/([^/?]+)\/stream/.exec(track.streamUrl || '');
+      if (idMatch) {
+        const hosts = [state.audiusHost, ...AUDIUS_FALLBACK_HOSTS.filter(h => h !== state.audiusHost)];
+        let firstDirect = null;
+        for (const host of hosts) {
+          if (state.currentTrack !== track) return true;
+          try {
+            const q = `app_name=${encodeURIComponent(state.appName)}&no_redirect=true${AUDIUS_API_KEY ? '&api_key=' + encodeURIComponent(AUDIUS_API_KEY) : ''}`;
+            const res = await abdxFetch(`${host}/v1/tracks/${idMatch[1]}/stream?${q}`, { headers: AUDIUS_API_KEY ? { 'x-api-key': AUDIUS_API_KEY } : {} }, 7000);
+            if (!res.ok) { why.push(host.replace('https://', '') + ' HTTP ' + res.status); continue; }
+            const json = await res.json();
+            const direct = json && (typeof json.data === 'string' ? json.data : (json.data && json.data.url));
+            if (!direct) { why.push(host.replace('https://', '') + ' no stream url'); continue; }
+            if (!firstDirect) firstDirect = direct;
+            if (await abdxTryPlayUrl(direct, track, 9000)) { abdxTf(track)._direct = direct; return true; }
+            why.push(host.replace('https://', '') + ' audio failed');
+          } catch (e) { why.push(host.replace('https://', '') + ' ' + ((e && e.name === 'AbortError') ? 'timeout' : 'blocked/network error')); }
         }
       }
-      skipBrokenTrack(track);
+      // The Audius content server (often creatornode.audius.co) may be down (HTTP 503). Try mirror content servers.
+      if (idMatch) {
+        try {
+          const cands = [];
+          const addCand = c => { if (c && typeof c === 'string' && !cands.includes(c)) cands.push(c); };
+          try {
+            const r = await abdxFetch(`${state.audiusHost}/v1/tracks/${idMatch[1]}?app_name=${encodeURIComponent(state.appName)}`, {}, 7000);
+            if (r.ok) {
+              const j = await r.json(), st = j && j.data && j.data.stream;
+              if (st) { addCand(st.url); (st.mirrors || []).forEach(m => addCand(m)); }
+            }
+          } catch (e) {}
+          const base = firstDirect || (cands.find(c => /^https?:\/\/.+\/tracks\//.test(c)) || null);
+          const extra = ['creatornode2.audius.co', 'creatornode3.audius.co', 'audius-content-1.figment.io', 'audius-content-3.figment.io', 'audius-content-11.figment.io'];
+          const urls = [];
+          cands.forEach(c => {
+            if (/^https?:\/\/.+\/tracks\//.test(c)) urls.push(c);
+            else if (base) { try { const u = new URL(base); u.host = c.replace(/^https?:\/\//, '').replace(/\/.*$/, ''); urls.push(u.href); } catch (e) {} }
+          });
+          if (base) extra.forEach(h => { try { const u = new URL(base); if (u.host !== h) { u.host = h; urls.push(u.href); } } catch (e) {} });
+          const seen = new Set();
+          for (const u of urls) {
+            if (seen.has(u) || seen.size >= 8) continue; seen.add(u);
+            if (state.currentTrack !== track) return true;
+            if (await abdxTryPlayUrl(u, track, 6000)) return true;
+          }
+          why.push('content servers down (HTTP 503)');
+        } catch (e) { /* ignore */ }
+      }
+
+      // Last chance: same song as a 30s preview from iTunes.
+      if (state.currentTrack !== track || track.preview) return false;
+      try {
+        const term = `${track.title} ${track.artist}`;
+        const res = await abdxFetch(`https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=music&entity=song&limit=5`, {}, 7000);
+        if (res.ok) {
+          const json = await res.json();
+          const hit = (json.results || []).find(r => r.previewUrl);
+          if (hit && await abdxTryPlayUrl(hit.previewUrl, track, 9000)) {
+            try { console.warn('Abdxtune playback problems:', why); window.abdxLastError = why; } catch (e) {}
+            showToast('Full song is unavailable right now, playing a preview.', 'info');
+            return true;
+          }
+        }
+      } catch (e) { /* give up */ }
+      return false;
+    }
+
+    function handleTrackFailure(track) {
+      if (!track || state.currentTrack !== track) return;
+      if (abdxTf(track)._rescuing) return;
+      abdxTf(track)._rescuing = true;
+      abdxRescueTrack(track).then(ok => {
+        abdxTf(track)._rescuing = false;
+        if (state.currentTrack !== track) return;
+        if (ok) { state.skipCount = 0; setPlayingState(true); addToRecentlyPlayed(track); }
+        else skipBrokenTrack(track);
+      }).catch(() => { abdxTf(track)._rescuing = false; skipBrokenTrack(track); });
     }
 
     function skipBrokenTrack(track) {
@@ -3141,24 +3289,47 @@ main,section,.track-row,.artist-card,.glass-panel{min-width:0}
 
     // Lock-screen / notification / Control Center controls (keeps music alive with screen off).
     // Lock-screen picture: the song's own cover when it has one, otherwise the Abdxtune logo.
-    function artList(art) {
+    function artList(art, isData) {
       let logo = '';
       try { logo = new URL('icons/logo-512.png', location.href).href; } catch (e) {}
-      const real = /^https?:/.test(art || '') && (typeof isRealArt !== 'function' || isRealArt(art));
+      const real = isData ? !!art : (/^https?:/.test(art || '') && (typeof isRealArt !== 'function' || isRealArt(art)));
       const out = [];
-      if (real) out.push({ src: art, sizes: '512x512' });
-      if (logo) out.push({ src: logo, sizes: '512x512', type: 'image/png' });
+      // A song with its own picture shows only that picture; the logo is used only when it has none.
+      if (real) { const m = /^data:(image\/[a-z+.\-]+)/.exec(art || ''); out.push(m ? { src: art, sizes: '512x512', type: m[1] } : { src: art, sizes: '512x512' }); }
+      else if (logo) out.push({ src: logo, sizes: '512x512', type: 'image/png' });
       return out;
+    }
+    // Offline songs keep their cover as a blob; the lock screen can't read blob: links, so hand it a data: copy.
+    const _artDataCache = {};
+    async function offlineArtDataUrl(id) {
+      if (id in _artDataCache) return _artDataCache[id];
+      const u = offline.art[id];
+      if (!u) return null;
+      const b = await (await fetch(u)).blob();
+      if (!b || !/^image\/(jpeg|png|webp|gif)/.test(b.type)) { _artDataCache[id] = null; return null; }
+      const d = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
+      _artDataCache[id] = d;
+      return d;
     }
     function updateMediaSession(track) {
       if (!('mediaSession' in navigator) || !track) return;
       bindMediaSessionHandlers();
       try {
         const art = offline.art[track.id] || track.artwork;
+        const isBlob = /^blob:/.test(art || '');
         navigator.mediaSession.metadata = new MediaMetadata({
           title: track.title, artist: track.artist, album: 'Abdxtune',
-          artwork: artList(art)
+          artwork: artList(isBlob ? track.artwork : art)
         });
+        if (isBlob) {
+          offlineArtDataUrl(track.id).then(d => {
+            if (!d || !state.currentTrack || state.currentTrack.id !== track.id) return;
+            navigator.mediaSession.metadata = new MediaMetadata({
+              title: track.title, artist: track.artist, album: 'Abdxtune',
+              artwork: artList(d, true)
+            });
+          }).catch(() => {});
+        }
       } catch (e) {}
     }
     function bindMediaSessionHandlers() {
@@ -3258,7 +3429,7 @@ main,section,.track-row,.artist-card,.glass-panel{min-width:0}
           try {
             const c = navigator.connection, mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
             if (c && (c.type === 'wifi' || c.type === 'ethernet')) return 'auto';
-            return mobile ? 'metadata' : 'auto';   // phones on mobile data: do not download the whole next song in advance
+            return 'metadata';   // only the start of the next song is prepared, so Audius gets far fewer requests
           } catch (e) { return 'metadata'; }
         })();
         w.muted = true;
@@ -3336,7 +3507,7 @@ main,section,.track-row,.artist-card,.glass-panel{min-width:0}
     // Keep UI in sync when the OS pauses/resumes audio (screen lock, calls, headphones, lock-screen buttons).
     audioEl.addEventListener('play', () => setPlayingState(true));
     audioEl.addEventListener('pause', () => { if (!audioEl.ended && !state.switching) setPlayingState(false); });
-    audioEl.addEventListener('playing', () => { state.switching = false; clearTimeout(state._switchT); setTimeout(warmNextTrack, 1500); });
+    audioEl.addEventListener('playing', () => { clearTimeout(state._watchT); _badCount = {}; state.switching = false; clearTimeout(state._switchT); setTimeout(warmNextTrack, 1500); });
     audioEl.addEventListener('error', () => {
       if (!state.userPlayed || !audioEl.getAttribute('src') || audioEl.getAttribute('src').startsWith('data:')) return;
       handleTrackFailure(state.currentTrack);
@@ -3843,7 +4014,15 @@ document.addEventListener('pointerdown',function(e){
 // PWA: service worker register (offline shell + install support)
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function () {
-    navigator.serviceWorker.register('sw.js').catch(function (e) { console.warn('SW register failed', e); });
+    var reg = function () { navigator.serviceWorker.register('sw.js').catch(function (e) { console.warn('SW register failed', e); }); };
+    var FLAG = 'abdx_sw_reset_v3', done = false;
+    try { done = localStorage.getItem(FLAG) === '1'; } catch (e) {}
+    if (done) { reg(); return; }
+    // One-time cleanup of old cached files / stale service worker that can break playback.
+    Promise.all([
+      navigator.serviceWorker.getRegistrations().then(function (rs) { return Promise.all(rs.map(function (r) { return r.unregister(); })); }),
+      (window.caches ? caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); }) : Promise.resolve())
+    ]).catch(function () {}).then(function () { try { localStorage.setItem(FLAG, '1'); } catch (e) {} reg(); });
   });
 }
 </script>
